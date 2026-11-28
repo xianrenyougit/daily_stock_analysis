@@ -96,3 +96,52 @@ jobs:
           name: diagnose-market-data-${{ github.run_number }}
           path: diagnose.log
           if-no-files-found: warn
+
+      - name: 📧 邮件发送诊断结果
+        if: always()
+        env:
+          DIAG_STOCK_CODE: ${{ inputs.stock_code }}
+          EMAIL_SENDER: ${{ vars.EMAIL_SENDER || secrets.EMAIL_SENDER }}
+          EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+          EMAIL_RECEIVERS: ${{ vars.EMAIL_RECEIVERS || secrets.EMAIL_RECEIVERS }}
+          EMAIL_SENDER_NAME: ${{ vars.EMAIL_SENDER_NAME || secrets.EMAIL_SENDER_NAME || 'daily_stock_analysis股票分析助手' }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          import pathlib
+          import traceback
+
+          from src.config import get_config
+          from src.notification_sender.email_sender import EmailSender
+
+          log_path = pathlib.Path("diagnose.log")
+          raw = log_path.read_text(encoding="utf-8", errors="ignore") if log_path.exists() else "(未生成诊断日志)"
+
+          # 去掉 tqdm 进度条与时间戳前缀，保留可读的诊断结论
+          keep = []
+          for line in raw.splitlines():
+              if "it/s]" in line or "Please wait for a moment" in line:
+                  continue
+              if re.match(r"^\s*\d+%\|", line):
+                  continue
+              keep.append(re.sub(r"^2026-\d\d-\d\dT[\d:.]+Z\s?", "", line))
+          body = "\n".join(keep).strip()
+          if not body:
+              body = "(诊断日志为空)"
+          if len(body) > 40000:
+              body = body[:20000] + "\n...\n(中间省略)\n...\n" + body[-20000:]
+
+          code = os.getenv("DIAG_STOCK_CODE", "")
+          subject = f"🔍 行情数据自检结果 - {code}"
+          content = f"```\n{body}\n```"
+
+          if not os.getenv("EMAIL_SENDER") or not os.getenv("EMAIL_PASSWORD"):
+              print("EMAIL_SENDER / EMAIL_PASSWORD 未配置，跳过邮件发送")
+          else:
+              try:
+                  ok = EmailSender(get_config()).send_to_email(content, subject=subject)
+                  print("邮件已发送" if ok else "邮件发送失败（检查 SMTP 授权码）")
+              except Exception:
+                  traceback.print_exc()
+          PY

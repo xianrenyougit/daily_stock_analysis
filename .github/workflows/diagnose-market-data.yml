@@ -1,0 +1,93 @@
+name: 行情数据自检
+
+# 手动触发的只读诊断：检查 Tushare 配置/权限、日线 amount、市场统计（成交额/涨跌停）、资金面、实时行情
+on:
+  workflow_dispatch:
+    inputs:
+      stock_code:
+        description: '股票代码（如 600519 / 000001 / 00700 / AAPL）'
+        required: true
+        default: '600519'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diagnose-market-data-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: 📥 检出代码
+        uses: actions/checkout@v5
+
+      - name: 🐍 设置 Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: ⚡ 设置 uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: requirements.txt
+
+      - name: 📦 安装依赖
+        run: |
+          uv pip install --system -r requirements.txt
+          mkdir -p data logs reports
+
+      - name: 🔎 环境变量概览
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          TUSHARE_HTTP_URL: ${{ vars.TUSHARE_HTTP_URL || secrets.TUSHARE_HTTP_URL }}
+          TICKFLOW_API_KEY: ${{ secrets.TICKFLOW_API_KEY }}
+          TICKPLUS_API_KEY: ${{ secrets.TICKPLUS_API_KEY }}
+          REALTIME_SOURCE_PRIORITY: ${{ vars.REALTIME_SOURCE_PRIORITY || secrets.REALTIME_SOURCE_PRIORITY }}
+          REPORT_TYPE: ${{ vars.REPORT_TYPE || secrets.REPORT_TYPE }}
+        run: |
+          echo "时间: $(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S')"
+          echo "TUSHARE_TOKEN            : $([ -n "$TUSHARE_TOKEN" ] && echo '✅ 已注入' || echo '❌ 未注入（请放到 Repository secrets）')"
+          echo "TUSHARE_HTTP_URL         : ${TUSHARE_HTTP_URL:-（未设置，使用官方 http://api.tushare.pro）}"
+          echo "TICKFLOW_API_KEY         : $([ -n "$TICKFLOW_API_KEY" ] && echo '✅' || echo '⚪')"
+          echo "TICKPLUS_API_KEY         : $([ -n "$TICKPLUS_API_KEY" ] && echo '✅' || echo '⚪')"
+          echo "REALTIME_SOURCE_PRIORITY : ${REALTIME_SOURCE_PRIORITY:-（默认）}"
+          echo "REPORT_TYPE              : ${REPORT_TYPE:-（默认 simple）}"
+
+      - name: 🩺 运行诊断脚本
+        env:
+          TZ: Asia/Shanghai
+          PYTHONUNBUFFERED: '1'
+          # ---- 数据源 ----
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          TUSHARE_HTTP_URL: ${{ vars.TUSHARE_HTTP_URL || secrets.TUSHARE_HTTP_URL }}
+          TICKPLUS_API_KEY: ${{ secrets.TICKPLUS_API_KEY }}
+          TICKPLUS_PRIORITY: ${{ vars.TICKPLUS_PRIORITY || secrets.TICKPLUS_PRIORITY }}
+          TICKFLOW_API_KEY: ${{ secrets.TICKFLOW_API_KEY }}
+          TICKFLOW_PRIORITY: ${{ vars.TICKFLOW_PRIORITY || secrets.TICKFLOW_PRIORITY }}
+          TICKFLOW_BATCH_DAILY_ENABLED: ${{ vars.TICKFLOW_BATCH_DAILY_ENABLED || secrets.TICKFLOW_BATCH_DAILY_ENABLED }}
+          LONGBRIDGE_APP_KEY: ${{ secrets.LONGBRIDGE_APP_KEY }}
+          LONGBRIDGE_APP_SECRET: ${{ secrets.LONGBRIDGE_APP_SECRET }}
+          LONGBRIDGE_ACCESS_TOKEN: ${{ secrets.LONGBRIDGE_ACCESS_TOKEN }}
+          MX_APIKEY: ${{ secrets.MX_APIKEY }}
+          # ---- 行为开关 ----
+          REALTIME_SOURCE_PRIORITY: ${{ vars.REALTIME_SOURCE_PRIORITY || secrets.REALTIME_SOURCE_PRIORITY }}
+          REPORT_TYPE: ${{ vars.REPORT_TYPE || secrets.REPORT_TYPE }}
+          LOG_LEVEL: INFO
+        run: |
+          set -o pipefail
+          python scripts/diagnose_market_data.py "${{ inputs.stock_code }}" 2>&1 | tee diagnose.log
+
+      - name: 📤 上传诊断日志
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          retention-days: 14
+          name: diagnose-market-data-${{ github.run_number }}
+          path: diagnose.log
+          if-no-files-found: warn

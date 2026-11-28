@@ -1,0 +1,142 @@
+# -*- coding: utf-8 -*-
+"""诊断行情数据链路：Tushare 配置、日线 amount、市场统计、资金面。
+
+用法（在仓库根目录）：
+    python scripts/diagnose_market_data.py
+    python scripts/diagnose_market_data.py 600519
+
+注意：脚本只读，不写数据库；不会打印完整 Token。
+"""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+
+def _mask(value: str | None) -> str:
+    if not value:
+        return "(未配置)"
+    value = str(value).strip()
+    if len(value) <= 8:
+        return "***"
+    return f"{value[:4]}...{value[-4:]} (len={len(value)})"
+
+
+def _section(title: str) -> None:
+    print(f"\n{'=' * 12} {title} {'=' * 12}")
+
+
+def _probe_tushare(fetcher) -> None:
+    _section("Tushare 接口权限探测")
+    apis = [
+        ("trade_cal", {"exchange": "SSE", "start_date": "20260101", "end_date": "20261231"}),
+        ("daily", {"ts_code": "600519.SH", "start_date": "20261101", "end_date": "20261231"}),
+        ("daily_wildcard", {"ts_code": "3*.SZ,6*.SH,0*.SZ,92*.BJ", "start_date": "20261128", "end_date": "20261128"}),
+        ("stock_basic", {"fields": "ts_code,name"}),
+        ("quotation", {"ts_code": "600519.SH"}),
+        ("rt_k", {"ts_code": "3*.SZ,6*.SH,0*.SZ,92*.BJ"}),
+        ("moneyflow", {"ts_code": "600519.SH", "start_date": "20261101", "end_date": "20261231"}),
+        ("moneyflow_ind_ths", {"trade_date": "20261128"}),
+        ("index_daily", {"ts_code": "000001.SH", "start_date": "20261101", "end_date": "20261231"}),
+    ]
+    for name, kwargs in apis:
+        api_name = "daily" if name == "daily_wildcard" else name
+        try:
+            df = fetcher._call_api_with_rate_limit(api_name, **kwargs)
+            if df is None:
+                print(f"  {name:<18} -> None")
+            else:
+                cols = ",".join(str(c) for c in df.columns[:12])
+                print(f"  {name:<18} -> rows={len(df)} cols=[{cols}]")
+                if "amount" in df.columns and len(df):
+                    print(f"  {'':<18}    amount sample={df['amount'].iloc[-1]}")
+        except Exception as exc:  # noqa: BLE001 - diagnostics
+            print(f"  {name:<18} -> FAILED: {type(exc).__name__}: {str(exc)[:180]}")
+
+
+def main() -> int:
+    code = sys.argv[1] if len(sys.argv) > 1 else "600519"
+
+    from src.config import get_config
+
+    cfg = get_config()
+    _section("配置")
+    print(f"  TUSHARE_TOKEN        = {_mask(cfg.tushare_token)}")
+    raw_url = os.getenv("TUSHARE_HTTP_URL")
+    print(f"  TUSHARE_HTTP_URL     = {raw_url or '(未设置，使用 http://api.tushare.pro)'}")
+    if raw_url and not raw_url.strip().startswith(("http://", "https://")):
+        print("  !! URL 格式错误：必须以 http:// 或 https:// 开头，否则 Tushare 整个数据源会被禁用")
+    print(f"  REALTIME_SOURCE_PRIORITY = {getattr(cfg, 'realtime_source_priority', '')}")
+    print(f"  REPORT_TYPE          = {getattr(cfg, 'report_type', '')}")
+
+    from data_provider import DataFetcherManager
+    from data_provider.tushare_fetcher import TushareFetcher
+
+    manager = DataFetcherManager()
+    _section("数据源实例")
+    for f in manager._fetchers:
+        print(f"  {f.name:<24} priority={f.priority:<3} available={f.is_available()}")
+
+    ts = next((f for f in manager._fetchers if isinstance(f, TushareFetcher)), None)
+    if ts is not None and ts.is_available():
+        _probe_tushare(ts)
+    else:
+        print("\n[Tushare] 未初始化成功，跳过接口探测（检查上方配置与初始化日志）")
+
+    _section(f"日线数据 {code}")
+    try:
+        df, source = manager.get_daily_data(code, days=5)
+        print(f"  source = {source}")
+        print(f"  rows   = {len(df)}")
+        print(f"  cols   = {list(df.columns)}")
+        if "amount" in df.columns:
+            print(f"  amount = {df['amount'].tail(3).tolist()}")
+        else:
+            print("  !! 返回结果没有 amount 列（成交额会显示 N/A）")
+        preview_cols = [c for c in ("date", "close", "volume", "amount", "pct_chg") if c in df.columns]
+        print(df[preview_cols].tail(3).to_string(index=False))
+    except Exception as exc:  # noqa: BLE001
+        print(f"  FAILED: {type(exc).__name__}: {exc}")
+
+    _section("市场统计（两市成交额/涨跌停/涨跌家数）")
+    try:
+        stats = manager.get_market_stats(purpose="diagnose", include_provider=True, allow_cache=False)
+        if not stats:
+            print("  !! 为空：成交额、涨跌停、涨跌家数都会缺失")
+        for key in ("provider", "up_count", "down_count", "flat_count", "limit_up_count", "limit_down_count", "total_amount"):
+            print(f"  {key:<18} = {stats.get(key)}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"  FAILED: {type(exc).__name__}: {exc}")
+
+    _section(f"个股资金面 {code}")
+    try:
+        flow = manager.get_capital_flow_context(code)
+        print(f"  status = {flow.get('status')}")
+        print(f"  stock_flow = {flow.get('stock_flow')}")
+        print(f"  source_chain = {flow.get('source_chain')}")
+        print(f"  errors = {flow.get('errors')}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"  FAILED: {type(exc).__name__}: {exc}")
+
+    _section(f"实时行情 {code}")
+    try:
+        quote = manager.get_realtime_quote(code)
+        if quote is None:
+            print("  !! 所有实时行情源均失败")
+        else:
+            src = getattr(getattr(quote, "source", None), "value", None)
+            print(f"  source={src} price={quote.price} amount={getattr(quote, 'amount', None)} "
+                  f"volume_ratio={getattr(quote, 'volume_ratio', None)} turnover_rate={getattr(quote, 'turnover_rate', None)}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"  FAILED: {type(exc).__name__}: {exc}")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

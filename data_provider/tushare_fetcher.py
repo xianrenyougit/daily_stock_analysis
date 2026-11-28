@@ -1281,12 +1281,17 @@ class TushareFetcher(BaseFetcher):
                     return None
 
                 try:
-                    df = self._call_api_with_rate_limit(
-                        "daily",
-                        ts_code='3*.SZ,6*.SH,0*.SZ,92*.BJ',
-                        start_date=last_date,
-                        end_date=last_date,
-                    )
+                    # 优先用 trade_date 单参数拉全市场：ts_code 通配符（3*.SZ,6*.SH...）
+                    # 在官方接口上会返回空表，导致市场统计静默失败并回退到东财。
+                    df = self._call_api_with_rate_limit("daily", trade_date=last_date)
+                    if df is None or df.empty:
+                        # 兼容仍只支持通配符的镜像/自建网关
+                        df = self._call_api_with_rate_limit(
+                            "daily",
+                            ts_code='3*.SZ,6*.SH,0*.SZ,92*.BJ',
+                            start_date=last_date,
+                            end_date=last_date,
+                        )
                     if df is None or df.empty:
                         return None
                     # 为防止不同接口返回的列名大小写不一致（例如 rt_k 返回小写，daily 返回大写），统一将列名转为小写

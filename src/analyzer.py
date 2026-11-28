@@ -5028,9 +5028,9 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
 ### Main Capital Flow (operation advice filter)
 | Indicator | Value | Decision Meaning |
 |------|------|----------|
-| Main Net Inflow | {stock_flow.get('main_net_inflow', 'N/A')} | Positive leans supportive, negative leans suppressive |
-| 5-Day Net Inflow | {stock_flow.get('inflow_5d', 'N/A')} | Used to judge flow persistence |
-| 10-Day Net Inflow | {stock_flow.get('inflow_10d', 'N/A')} | Used to judge flow persistence |
+| Main Net Inflow | {self._format_net_inflow(stock_flow.get('main_net_inflow'), report_language)} | Positive leans supportive, negative leans suppressive |
+| 5-Day Net Inflow | {self._format_net_inflow(stock_flow.get('inflow_5d'), report_language)} | Used to judge flow persistence |
+| 10-Day Net Inflow | {self._format_net_inflow(stock_flow.get('inflow_10d'), report_language)} | Used to judge flow persistence |
 | Top Inflow Sectors | {top_sector_text} | Sector flow resonance reference |
 | Top Outflow Sectors | {bottom_sector_text} | Sector risk reference |
 
@@ -5041,9 +5041,9 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
 ### 主力资金流向（操作建议过滤器）
 | 指标 | 数值 | 决策含义 |
 |------|------|----------|
-| 主力净流入 | {stock_flow.get('main_net_inflow', 'N/A')} | 正值偏支持，负值偏压制 |
-| 5日净流入 | {stock_flow.get('inflow_5d', 'N/A')} | 用于判断资金持续性 |
-| 10日净流入 | {stock_flow.get('inflow_10d', 'N/A')} | 用于判断资金持续性 |
+| 主力净流入 | {self._format_net_inflow(stock_flow.get('main_net_inflow'), report_language)} | 正值偏支持，负值偏压制 |
+| 5日净流入 | {self._format_net_inflow(stock_flow.get('inflow_5d'), report_language)} | 用于判断资金持续性 |
+| 10日净流入 | {self._format_net_inflow(stock_flow.get('inflow_10d'), report_language)} | 用于判断资金持续性 |
 | 资金流入靠前板块 | {top_sector_text} | 板块资金共振参考 |
 | 资金流出靠前板块 | {bottom_sector_text} | 板块风险参考 |
 
@@ -5562,6 +5562,33 @@ Output the complete Decision Dashboard in JSON format."""
         if value >= 1e3:
             return f"{value / 1e3:.2f}K"
         return f"{value:.0f}"
+
+    @staticmethod
+    def _format_net_inflow(value: Optional[float], report_language: str = "zh") -> str:
+        """格式化资金净流入：保留正负号，并按绝对值选择 亿/万 量级。
+
+        资金面数值来自 Tushare moneyflow，单位是元且可能为负。
+        不能复用 _format_amount —— 它用 `amount >= 1e8` 判断量级，
+        对负数恒为假，会把 -6.17e6 打印成 "-6169200.000000001 元"，
+        大模型容易误读量级。
+        """
+        if value is None:
+            return "N/A"
+        try:
+            amount = float(value)
+        except (TypeError, ValueError):
+            return "N/A"
+        if amount != amount:  # NaN
+            return "N/A"
+        sign = "+" if amount > 0 else ("-" if amount < 0 else "")
+        magnitude = abs(amount)
+        if normalize_report_language(report_language) in ("en", "ko"):
+            return f"{sign}{GeminiAnalyzer._format_scaled_number_en(magnitude)}"
+        if magnitude >= 1e8:
+            return f"{sign}{magnitude / 1e8:.2f} 亿元"
+        if magnitude >= 1e4:
+            return f"{sign}{magnitude / 1e4:.2f} 万元"
+        return f"{sign}{magnitude:.0f} 元"
 
     def _format_percent(self, value: Optional[float]) -> str:
         """格式化百分比显示"""

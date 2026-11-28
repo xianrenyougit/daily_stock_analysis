@@ -190,6 +190,18 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001
         print(f"  FAILED: {type(exc).__name__}: {exc}")
 
+    _section("资金面数值格式化（报告可读性）")
+    # 报告里若出现 -6169200.000000001 这种原始浮点，大模型容易误读量级
+    try:
+        from src.analyzer import GeminiAnalyzer
+
+        samples = [-6169200.000000001, 11246199.999999996, 0, None, 2.5e9, -3.2e4, 850.0]
+        for value in samples:
+            print(f"  {str(value):<22} -> {GeminiAnalyzer._format_net_inflow(value)}")
+        print(f"  {'-6169200 (en)':<22} -> {GeminiAnalyzer._format_net_inflow(-6169200, 'en')}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"  FAILED: {type(exc).__name__}: {exc}")
+
     _section("模拟每日分析的基本面聚合（真实预算）")
     # 每日分析走 get_fundamental_context()，总预算默认 8s，
     # 按 valuation→growth→earnings→institution→capital_flow→dragon_tiger→boards 顺序扣减。

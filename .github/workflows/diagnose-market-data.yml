@@ -9,6 +9,11 @@ on:
         required: true
         default: '600519'
         type: string
+      tushare_url_override:
+        description: '临时覆盖 TUSHARE_HTTP_URL：填 official 强制走官方地址；留空则用已配置值'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -45,7 +50,7 @@ jobs:
       - name: 🔎 环境变量概览
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
-          TUSHARE_HTTP_URL: ${{ vars.TUSHARE_HTTP_URL || secrets.TUSHARE_HTTP_URL }}
+          TUSHARE_HTTP_URL: ${{ inputs.tushare_url_override == 'official' && 'http://api.tushare.pro' || inputs.tushare_url_override || vars.TUSHARE_HTTP_URL || secrets.TUSHARE_HTTP_URL }}
           TICKFLOW_API_KEY: ${{ secrets.TICKFLOW_API_KEY }}
           TICKPLUS_API_KEY: ${{ secrets.TICKPLUS_API_KEY }}
           REALTIME_SOURCE_PRIORITY: ${{ vars.REALTIME_SOURCE_PRIORITY || secrets.REALTIME_SOURCE_PRIORITY }}
@@ -65,7 +70,7 @@ jobs:
           PYTHONUNBUFFERED: '1'
           # ---- 数据源 ----
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
-          TUSHARE_HTTP_URL: ${{ vars.TUSHARE_HTTP_URL || secrets.TUSHARE_HTTP_URL }}
+          TUSHARE_HTTP_URL: ${{ inputs.tushare_url_override == 'official' && 'http://api.tushare.pro' || inputs.tushare_url_override || vars.TUSHARE_HTTP_URL || secrets.TUSHARE_HTTP_URL }}
           TICKPLUS_API_KEY: ${{ secrets.TICKPLUS_API_KEY }}
           TICKPLUS_PRIORITY: ${{ vars.TICKPLUS_PRIORITY || secrets.TICKPLUS_PRIORITY }}
           TICKFLOW_API_KEY: ${{ secrets.TICKFLOW_API_KEY }}

@@ -183,7 +183,7 @@ def main() -> int:
     try:
         flow = manager.get_capital_flow_context(code)
         print(f"  status = {flow.get('status')}")
-        print(f"  stock_flow = {flow.get('stock_flow')}")
+        print(f"  data   = {flow.get('data')}")
         print(f"  source_chain = {flow.get('source_chain')}")
         print(f"  errors = {flow.get('errors')}")
     except Exception as exc:  # noqa: BLE001

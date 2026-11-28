@@ -31,6 +31,23 @@ def _section(title: str) -> None:
     print(f"\n{'=' * 12} {title} {'=' * 12}")
 
 
+def _available(fetcher) -> str:
+    """各 fetcher 的可用性接口并不统一，逐个兜底探测。"""
+    for attr in ("is_available_for_request", "is_available", "_is_available"):
+        probe = getattr(fetcher, attr, None)
+        if callable(probe):
+            try:
+                return str(bool(probe()))
+            except Exception as exc:  # noqa: BLE001 - diagnostics
+                return f"error({type(exc).__name__})"
+        if isinstance(probe, bool):
+            return str(probe)
+    flag = getattr(fetcher, "available", None)
+    if isinstance(flag, bool):
+        return str(flag)
+    return "n/a"
+
+
 def _probe_tushare(fetcher) -> None:
     _section("Tushare 接口权限探测")
     apis = [
@@ -80,13 +97,23 @@ def main() -> int:
     manager = DataFetcherManager()
     _section("数据源实例")
     for f in manager._fetchers:
-        print(f"  {f.name:<24} priority={f.priority:<3} available={f.is_available()}")
+        print(f"  {getattr(f, 'name', type(f).__name__):<24} priority={getattr(f, 'priority', '?'):<4} available={_available(f)}")
 
     ts = next((f for f in manager._fetchers if isinstance(f, TushareFetcher)), None)
-    if ts is not None and ts.is_available():
-        _probe_tushare(ts)
+    if ts is None:
+        print("\n[Tushare] 未在数据源列表中找到 TushareFetcher")
     else:
-        print("\n[Tushare] 未初始化成功，跳过接口探测（检查上方配置与初始化日志）")
+        api_ready = getattr(ts, "_api", None) is not None
+        print(f"\n[Tushare] api_initialized={api_ready}")
+        if not api_ready:
+            print("  !! _api 为 None：token 缺失或 TUSHARE_HTTP_URL 格式非法，Tushare 整源被禁用")
+        try:
+            if ts.is_available():
+                _probe_tushare(ts)
+            else:
+                print("  !! is_available() 为 False，跳过接口探测")
+        except Exception as exc:  # noqa: BLE001
+            print(f"  !! 可用性检查失败: {type(exc).__name__}: {exc}")
 
     _section(f"日线数据 {code}")
     try:
@@ -120,6 +147,20 @@ def main() -> int:
         print(f"  stock_flow = {flow.get('stock_flow')}")
         print(f"  source_chain = {flow.get('source_chain')}")
         print(f"  errors = {flow.get('errors')}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"  FAILED: {type(exc).__name__}: {exc}")
+
+    _section("板块资金排行（板块资金面）")
+    try:
+        rankings = manager.get_sector_rankings(n=3)
+        if not rankings:
+            print("  !! 为空：板块资金面会缺失")
+        else:
+            top, bottom = rankings
+            print(f"  top3    = {[s.get('name') for s in (top or [])]}")
+            print(f"  bottom3 = {[s.get('name') for s in (bottom or [])]}")
+            if top:
+                print(f"  sample  = {top[0]}")
     except Exception as exc:  # noqa: BLE001
         print(f"  FAILED: {type(exc).__name__}: {exc}")
 

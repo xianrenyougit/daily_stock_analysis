@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -186,6 +187,25 @@ def main() -> int:
         print(f"  data   = {flow.get('data')}")
         print(f"  source_chain = {flow.get('source_chain')}")
         print(f"  errors = {flow.get('errors')}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"  FAILED: {type(exc).__name__}: {exc}")
+
+    _section("模拟每日分析的基本面聚合（真实预算）")
+    # 每日分析走 get_fundamental_context()，总预算默认 8s，
+    # 按 valuation→growth→earnings→institution→capital_flow→dragon_tiger→boards 顺序扣减。
+    # 这里用同样的预算复现，判断资金面在真实链路里到底有没有时间片。
+    try:
+        from src.config import get_config as _gc
+
+        budget = float(getattr(_gc(), "fundamental_stage_timeout_seconds", 8.0))
+        print(f"  budget_seconds = {budget}")
+        t0 = time.time()
+        ctx = manager.get_fundamental_context(code, budget_seconds=budget)
+        print(f"  elapsed = {time.time() - t0:.2f}s")
+        for block in ("valuation", "growth", "earnings", "institution", "capital_flow", "dragon_tiger", "boards"):
+            item = ctx.get(block) or {}
+            data = item.get("data") if isinstance(item, dict) else None
+            print(f"  {block:<14} status={item.get('status') if isinstance(item, dict) else item} data={data}")
     except Exception as exc:  # noqa: BLE001
         print(f"  FAILED: {type(exc).__name__}: {exc}")
 

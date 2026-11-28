@@ -4585,8 +4585,9 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
             # 设置生成配置
             generation_config = {
                 "temperature": config.llm_temperature,
-                "max_output_tokens": 8192,
+                "max_output_tokens": int(getattr(config, "llm_max_output_tokens", 8192) or 8192),
             }
+            logger.info(f"[LLM Config] Max output tokens: {generation_config['max_output_tokens']}")
 
             logger.info(f"[LLM Call] Calling {model_name}...")
             _emit_progress(68, f"{name}：LLM 已接收请求，等待响应")

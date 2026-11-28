@@ -1051,6 +1051,11 @@ class Config:
     # Unified temperature for all LLM calls (LLM_TEMPERATURE); legacy per-provider temps are fallback only
     llm_temperature: float = 0.7
 
+    # 决策仪表盘 JSON 的最大输出 token 数（LLM_MAX_OUTPUT_TOKENS）。
+    # 推理型模型（如 deepseek-v4-pro）的思考过程也计入该上限，
+    # 8192 在长输出场景会被正文挤爆，导致 JSON 尾部截断 → invalid_json。
+    llm_max_output_tokens: int = 8192
+
     # Provider prompt-cache controls. These do not control provider implicit cache.
     llm_prompt_cache_telemetry_enabled: bool = True
     llm_prompt_cache_hints_enabled: bool = False
@@ -1999,6 +2004,12 @@ class Config:
             litellm_model=litellm_model,
             litellm_fallback_models=litellm_fallback_models,
             llm_temperature=resolve_unified_llm_temperature(litellm_model),
+            llm_max_output_tokens=parse_env_int(
+                os.getenv('LLM_MAX_OUTPUT_TOKENS'),
+                8192,
+                field_name='LLM_MAX_OUTPUT_TOKENS',
+                minimum=512,
+            ),
             litellm_config_path=litellm_config_path,
             llm_models_source=llm_models_source,
             llm_channels=llm_channels,

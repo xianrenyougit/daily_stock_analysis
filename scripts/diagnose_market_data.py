@@ -194,20 +194,28 @@ def main() -> int:
     # 每日分析走 get_fundamental_context()，总预算默认 8s，
     # 按 valuation→growth→earnings→institution→capital_flow→dragon_tiger→boards 顺序扣减。
     # 这里用同样的预算复现，判断资金面在真实链路里到底有没有时间片。
-    try:
-        from src.config import get_config as _gc
+    from src.config import get_config as _gc
 
-        budget = float(getattr(_gc(), "fundamental_stage_timeout_seconds", 8.0))
-        print(f"  budget_seconds = {budget}")
+    blocks = ("valuation", "growth", "earnings", "institution", "capital_flow", "dragon_tiger", "boards")
+
+    def _run_stage(budget_seconds: float, label: str) -> None:
+        print(f"\n  --- {label} (budget={budget_seconds}s) ---")
         t0 = time.time()
-        ctx = manager.get_fundamental_context(code, budget_seconds=budget)
+        try:
+            ctx = manager.get_fundamental_context(code, budget_seconds=budget_seconds)
+        except Exception as exc:  # noqa: BLE001
+            print(f"  FAILED: {type(exc).__name__}: {exc}")
+            return
         print(f"  elapsed = {time.time() - t0:.2f}s")
-        for block in ("valuation", "growth", "earnings", "institution", "capital_flow", "dragon_tiger", "boards"):
+        for block in blocks:
             item = ctx.get(block) or {}
             data = item.get("data") if isinstance(item, dict) else None
             print(f"  {block:<14} status={item.get('status') if isinstance(item, dict) else item} data={data}")
-    except Exception as exc:  # noqa: BLE001
-        print(f"  FAILED: {type(exc).__name__}: {exc}")
+
+    real_budget = float(getattr(_gc(), "fundamental_stage_timeout_seconds", 8.0))
+    _run_stage(real_budget, "当前配置")
+    if real_budget < 30:
+        _run_stage(30.0, "加大预算对比")
 
     _section("板块资金排行（板块资金面）")
     try:

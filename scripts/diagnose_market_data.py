@@ -73,8 +73,10 @@ def _probe_tushare(fetcher) -> None:
     if last_date:
         apis.insert(2, ("daily_wildcard", {"ts_code": "3*.SZ,6*.SH,0*.SZ,92*.BJ",
                                            "start_date": last_date, "end_date": last_date}))
+        # 另一种全市场取法：只按交易日查询（不带 ts_code），多数积分档位都支持
+        apis.insert(3, ("daily_by_date", {"trade_date": last_date}))
     for name, kwargs in apis:
-        api_name = "daily" if name == "daily_wildcard" else name
+        api_name = "daily" if name.startswith("daily_") else name
         try:
             df = fetcher._call_api_with_rate_limit(api_name, **kwargs)
             if df is None:
@@ -119,6 +121,8 @@ def main() -> int:
     print(f"  TUSHARE_TOKEN        = {_mask(cfg.tushare_token)}")
     raw_url = os.getenv("TUSHARE_HTTP_URL")
     print(f"  TUSHARE_HTTP_URL     = {raw_url or '(未设置，使用 http://api.tushare.pro)'}")
+    official = (raw_url or "").rstrip("/") == "http://api.tushare.pro"
+    print(f"  是否官方地址         = {official}")
     if raw_url and not raw_url.strip().startswith(("http://", "https://")):
         print("  !! URL 格式错误：必须以 http:// 或 https:// 开头，否则 Tushare 整个数据源会被禁用")
     print(f"  REALTIME_SOURCE_PRIORITY = {getattr(cfg, 'realtime_source_priority', '')}")

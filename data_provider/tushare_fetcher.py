@@ -355,6 +355,8 @@ class TushareFetcher(BaseFetcher):
     
     name = "TushareFetcher"
     priority = int(os.getenv("TUSHARE_PRIORITY", "2"))  # 默认优先级，会在 __init__ 中根据配置动态调整
+    # moneyflow 接口可提供 A 股个股资金流，作为东财被限流时的补充源
+    capital_flow_markets = {"cn"}
 
     def __init__(self, rate_limit_per_minute: int = 80):
         """
@@ -1222,6 +1224,81 @@ class TushareFetcher(BaseFetcher):
             logger.error(f"[Tushare] Failed to fetch index quotes: {e}")
 
         return None
+
+    def get_capital_flow(self, stock_code: str, top_n: int = 5) -> Dict[str, Any]:
+        """个股主力资金流（Tushare moneyflow），作为东财资金面的补充源。
+
+        moneyflow 金额单位为万元，这里统一换算成元，与
+        AkshareFundamentalAdapter.get_capital_flow 的 payload 同构。
+        """
+        result: Dict[str, Any] = {
+            "status": "not_supported",
+            "stock_flow": {},
+            "sector_rankings": {"top": [], "bottom": []},
+            "source_chain": [],
+            "errors": [],
+        }
+        if self._api is None:
+            return result
+        try:
+            if self.is_api_denied("moneyflow"):
+                result["errors"].append("tushare: moneyflow circuit-broken")
+                return result
+        except Exception:  # noqa: BLE001 - 探测失败不阻塞
+            pass
+        if _is_hk_market(stock_code):
+            return result
+
+        try:
+            ts_code = self._convert_stock_code(stock_code)
+            end_day = self._get_china_now().date()
+            start_day = end_day - timedelta(days=40)
+            df = self._call_api_with_rate_limit(
+                "moneyflow",
+                ts_code=ts_code,
+                start_date=start_day.strftime("%Y%m%d"),
+                end_date=end_day.strftime("%Y%m%d"),
+            )
+        except Exception as exc:  # noqa: BLE001
+            result["errors"].append(f"tushare: {type(exc).__name__}: {exc}")
+            return result
+
+        if df is None or df.empty or "trade_date" not in df.columns:
+            result["errors"].append("tushare: empty moneyflow")
+            return result
+
+        def _num(row, col: str) -> float:
+            try:
+                value = row.get(col)
+                if value is None or pd.isna(value):
+                    return 0.0
+                return float(value)
+            except (TypeError, ValueError):
+                return 0.0
+
+        series: List[float] = []
+        for _, row in df.sort_values("trade_date", ascending=False).iterrows():
+            main_in = _num(row, "buy_lg_amount") + _num(row, "buy_elg_amount")
+            main_out = _num(row, "sell_lg_amount") + _num(row, "sell_elg_amount")
+            series.append((main_in - main_out) * 10000.0)  # 万元 -> 元
+
+        if not series:
+            result["errors"].append("tushare: no moneyflow rows")
+            return result
+
+        def window_sum(size: int) -> Optional[float]:
+            if len(series) < size:
+                return None
+            return sum(series[:size])
+
+        result["stock_flow"] = {
+            "main_net_inflow": series[0],
+            "inflow_5d": window_sum(5),
+            "inflow_10d": window_sum(10),
+        }
+        result["status"] = "partial"
+        result["source_chain"].append("tushare:capital_flow")
+        return result
 
     def get_market_stats(self, *, allow_cache: bool = True) -> Optional[dict]:
         """

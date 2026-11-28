@@ -50,10 +50,19 @@ def _available(fetcher) -> str:
 
 def _probe_tushare(fetcher) -> None:
     _section("Tushare 接口权限探测")
+    # 市场统计走的是通配符全市场查询，很多自建网关/镜像不支持这种 ts_code
+    last_date = ""
+    try:
+        china_now = fetcher._get_china_now()
+        trade_dates = fetcher._get_trade_dates(china_now.strftime("%Y%m%d"))
+        last_date = fetcher._pick_trade_date(trade_dates, use_today=True) or ""
+        print(f"  最近交易日(last_date) = {last_date or '(取不到)'}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"  取最近交易日失败: {type(exc).__name__}: {exc}")
+
     apis = [
         ("trade_cal", {"exchange": "SSE", "start_date": "20260101", "end_date": "20261231"}),
         ("daily", {"ts_code": "600519.SH", "start_date": "20261101", "end_date": "20261231"}),
-        ("daily_wildcard", {"ts_code": "3*.SZ,6*.SH,0*.SZ,92*.BJ", "start_date": "20261128", "end_date": "20261128"}),
         ("stock_basic", {"fields": "ts_code,name"}),
         ("quotation", {"ts_code": "600519.SH"}),
         ("rt_k", {"ts_code": "3*.SZ,6*.SH,0*.SZ,92*.BJ"}),
@@ -61,6 +70,9 @@ def _probe_tushare(fetcher) -> None:
         ("moneyflow_ind_ths", {"trade_date": "20261128"}),
         ("index_daily", {"ts_code": "000001.SH", "start_date": "20261101", "end_date": "20261231"}),
     ]
+    if last_date:
+        apis.insert(2, ("daily_wildcard", {"ts_code": "3*.SZ,6*.SH,0*.SZ,92*.BJ",
+                                           "start_date": last_date, "end_date": last_date}))
     for name, kwargs in apis:
         api_name = "daily" if name == "daily_wildcard" else name
         try:
@@ -74,6 +86,27 @@ def _probe_tushare(fetcher) -> None:
                     print(f"  {'':<18}    amount sample={df['amount'].iloc[-1]}")
         except Exception as exc:  # noqa: BLE001 - diagnostics
             print(f"  {name:<18} -> FAILED: {type(exc).__name__}: {str(exc)[:180]}")
+
+
+def _probe_tushare_market_stats(fetcher) -> None:
+    """直接调用 Tushare 的市场统计，确认它能否补上成交额/涨跌停。"""
+    _section("Tushare get_market_stats 直调（能否补成交额/涨跌停）")
+    try:
+        stats = fetcher.get_market_stats(allow_cache=False)
+    except Exception as exc:  # noqa: BLE001
+        print(f"  EXC: {type(exc).__name__}: {exc}")
+        return
+    if not stats:
+        print("  !! 返回 None/空 —— 上层会静默回退到东财，这正是成交额/涨跌停缺失的根源")
+        for api in ("daily", "stock_basic", "rt_k"):
+            try:
+                print(f"  is_api_denied({api}) = {fetcher.is_api_denied(api)}")
+            except Exception as exc:  # noqa: BLE001
+                print(f"  is_api_denied({api}) -> {type(exc).__name__}")
+        return
+    print(f"  keys = {sorted(stats.keys())}")
+    for key in ("total_amount", "up_count", "down_count", "flat_count", "limit_up_count", "limit_down_count"):
+        print(f"  {key:<18} = {stats.get(key)}")
 
 
 def main() -> int:
@@ -109,6 +142,8 @@ def main() -> int:
             print("  !! _api 为 None：token 缺失或 TUSHARE_HTTP_URL 格式非法，Tushare 整源被禁用")
         try:
             if ts.is_available():
+                # 先测市场统计：rt_k 探测会把该接口标记为熔断，影响后续判断
+                _probe_tushare_market_stats(ts)
                 _probe_tushare(ts)
             else:
                 print("  !! is_available() 为 False，跳过接口探测")
